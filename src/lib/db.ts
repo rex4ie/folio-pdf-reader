@@ -1,0 +1,164 @@
+/**
+ * IndexedDB is used as the binary cache for opened PDFs and as the local cache
+ * for word lookups. localStorage only holds small JSON records (library
+ * metadata, reading positions, preferences and settings).
+ */
+
+export interface CachedDocument {
+  id: string;
+  blob: Blob;
+  name: string;
+  size: number;
+  cachedAt: number;
+}
+
+export interface CachedLookup {
+  id: string;
+  word: string;
+  sentence: string;
+  wordMeaning: string;
+  sentenceMeaning: string;
+  model: string | null;
+  createdAt: number;
+}
+
+const DB_NAME = 'folio-cache';
+const DB_VERSION = 2;
+const DOCUMENTS = 'documents';
+const LOOKUPS = 'lookups';
+const MAX_LOOKUPS = 500;
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function openDb(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB is not available in this browser.'));
+  }
+
+  if (!dbPromise) {
+    dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(DB_NAME, DB_VERSION);
+
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(DOCUMENTS)) {
+          db.createObjectStore(DOCUMENTS, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(LOOKUPS)) {
+          db.createObjectStore(LOOKUPS, { keyPath: 'id' });
+        }
+      };
+
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+
+      request.onerror = () => {
+        dbPromise = null;
+        reject(request.error ?? new Error('Could not open the local PDF cache.'));
+      };
+
+      request.onblocked = () => {
+        dbPromise = null;
+        reject(new Error('The local PDF cache is blocked by another tab.'));
+      };
+    });
+  }
+
+  return dbPromise;
+}
+
+/* ------------------------------------------------------------------ */
+/* PDF binary cache                                                    */
+/* ------------------------------------------------------------------ */
+
+export async function cacheDocument(record: CachedDocument): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(DOCUMENTS, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Could not save the PDF to the local cache.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Saving the PDF was aborted — local storage may be full.'));
+    tx.objectStore(DOCUMENTS).put(record);
+  });
+}
+
+export async function getCachedDocument(id: string): Promise<CachedDocument | undefined> {
+  const db = await openDb();
+  return new Promise<CachedDocument | undefined>((resolve, reject) => {
+    const tx = db.transaction(DOCUMENTS, 'readonly');
+    const request = tx.objectStore(DOCUMENTS).get(id);
+    request.onsuccess = () => resolve(request.result as CachedDocument | undefined);
+    request.onerror = () => reject(request.error ?? new Error('Could not read the PDF from the local cache.'));
+  });
+}
+
+export async function deleteCachedDocument(id: string): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(DOCUMENTS, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Could not remove the PDF from the local cache.'));
+    tx.objectStore(DOCUMENTS).delete(id);
+  });
+}
+
+export async function listCachedIds(): Promise<Set<string>> {
+  const db = await openDb();
+  return new Promise<Set<string>>((resolve, reject) => {
+    const tx = db.transaction(DOCUMENTS, 'readonly');
+    const request = tx.objectStore(DOCUMENTS).getAllKeys();
+    request.onsuccess = () => resolve(new Set(request.result.map(String)));
+    request.onerror = () => reject(request.error ?? new Error('Could not read the local PDF cache.'));
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Word lookup cache                                                   */
+/* ------------------------------------------------------------------ */
+
+export async function getCachedLookup(id: string): Promise<CachedLookup | undefined> {
+  const db = await openDb();
+  return new Promise<CachedLookup | undefined>((resolve, reject) => {
+    const tx = db.transaction(LOOKUPS, 'readonly');
+    const request = tx.objectStore(LOOKUPS).get(id);
+    request.onsuccess = () => resolve(request.result as CachedLookup | undefined);
+    request.onerror = () => reject(request.error ?? new Error('Could not read the lookup from the local cache.'));
+  });
+}
+
+export async function cacheLookup(record: CachedLookup): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(LOOKUPS, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Could not save the lookup to the local cache.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Saving the lookup was aborted.'));
+    tx.objectStore(LOOKUPS).put(record);
+  });
+
+  // Keep the lookup cache bounded by dropping the oldest records.
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(LOOKUPS, 'readwrite');
+      const store = tx.objectStore(LOOKUPS);
+      const request = store.getAll();
+      request.onsuccess = () => {
+        const rows = request.result as CachedLookup[];
+        if (rows.length > MAX_LOOKUPS) {
+          rows.sort((a, b) => a.createdAt - b.createdAt);
+          for (const row of rows.slice(0, rows.length - MAX_LOOKUPS)) {
+            store.delete(row.id);
+          }
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
