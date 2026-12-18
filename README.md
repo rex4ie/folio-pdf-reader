@@ -91,9 +91,11 @@ How it works:
   `model: "openrouter/free"`. No proxy or server is involved.
 - The model is asked for a strict JSON answer (`wordMeaning`, `sentenceMeaning`) in Persian. Some
   free models wrap JSON in Markdown fences or drift on key names, so parsing is lenient.
-- Transient upstream errors (server errors, embedded provider errors, empty or unreadable answers)
-  are retried once automatically. A 45-second timeout guards slow free models, and closing the
-  popup, pressing `Escape`, scrolling, or zooming cancels the in-flight request.
+- Transient errors (connection drops, server errors, embedded provider errors, empty or unreadable
+  answers) are retried once automatically. A live timer shows how long the request has been
+  running, and a 45-second timeout guards genuinely stuck requests; **Cancel**, closing the popup,
+  pressing `Escape`, scrolling, or zooming cancels the in-flight request. Free models often need
+  10–30 seconds to answer.
 - Successful answers are cached in IndexedDB keyed by the normalised word + sentence. Cached
   entries are marked **Cached** and never call OpenRouter again.
 - Error states explain what happened and link straight to Settings when the key is the problem.
@@ -222,6 +224,10 @@ leave the margin release their canvas buffers and are re-rendered when they come
 
 PDF.js v6 requires CMaps, standard fonts, WASM decoders, and ICC profiles for some documents. These
 are copied from `pdfjs-dist` into `public/pdfjs/` so the app has no runtime dependency on a CDN.
+PDF.js fetches those assets from inside its web worker, so `src/lib/pdf.ts` converts them (and the
+worker URL) to absolute URLs against `document.baseURI`; relative URLs would otherwise resolve
+against `/assets/…` and scanned PDFs that rely on the WASM decoders (for example JBIG2 pages) would
+render blank.
 
 ## Extending Folio
 

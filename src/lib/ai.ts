@@ -13,6 +13,7 @@ export const LOOKUP_MODEL = 'openrouter/free';
 
 const KEY_CHECK_TIMEOUT_MS = 15000;
 const LOOKUP_TIMEOUT_MS = 45000;
+const CACHE_READ_TIMEOUT_MS = 1500;
 
 export type OpenRouterErrorCode =
   | 'aborted'
@@ -276,6 +277,35 @@ export function lookupCacheId(word: string, sentence: string): string {
   );
 }
 
+/**
+ * IndexedDB can stall indefinitely (for example when another tab holds an old
+ * database version open). A cache read must never keep the lookup spinner
+ * stuck, so give up on the cache after a short wait and go to the network.
+ */
+function readCacheWithTimeout<T>(promise: Promise<T>): Promise<T | null> {
+  return new Promise<T | null>((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      settled = true;
+      resolve(null);
+    }, CACHE_READ_TIMEOUT_MS);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Prompt + response parsing                                           */
 /* ------------------------------------------------------------------ */
@@ -419,7 +449,7 @@ export async function lookupPersianMeaning({
 
   const cacheId = lookupCacheId(word, sentence);
   try {
-    const cached = await getCachedLookup(cacheId);
+    const cached = await readCacheWithTimeout(getCachedLookup(cacheId));
     if (cached?.wordMeaning && cached?.sentenceMeaning) {
       return {
         word,
@@ -510,20 +540,18 @@ export async function lookupPersianMeaning({
         cached: false,
       };
 
-      try {
-        await cacheLookup({
-          id: cacheId,
-          word,
-          sentence,
-          wordMeaning: result.wordMeaning,
-          sentenceMeaning: result.sentenceMeaning,
-          model,
-          createdAt: Date.now(),
-        });
-      } catch (error) {
-        // Saving to the cache is best-effort.
+      // Saving to the cache is best-effort and must never delay the answer.
+      void cacheLookup({
+        id: cacheId,
+        word,
+        sentence,
+        wordMeaning: result.wordMeaning,
+        sentenceMeaning: result.sentenceMeaning,
+        model,
+        createdAt: Date.now(),
+      }).catch((error: unknown) => {
         console.warn('[folio] Could not cache lookup', error);
-      }
+      });
 
       return result;
     } catch (error) {
@@ -535,7 +563,14 @@ export async function lookupPersianMeaning({
           );
 
       if (mapped.code === 'aborted') throw mapped;
-      if (mapped.code === 'server' || mapped.code === 'bad-response') retryable = true;
+      // Connection drops (common on unstable networks) are cheap to retry once.
+      if (
+        mapped.code === 'server' ||
+        mapped.code === 'bad-response' ||
+        mapped.code === 'network'
+      ) {
+        retryable = true;
+      }
 
       if (attempt < maxAttempts && retryable) continue;
       throw mapped;

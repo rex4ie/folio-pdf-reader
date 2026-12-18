@@ -108,6 +108,8 @@ export function LookupLayer({
   const lookupAbortRef = useRef<AbortController | null>(null);
   const sendAbortRef = useRef<AbortController | null>(null);
   const pageTextRef = useRef(new Map<number, Promise<string>>());
+  const loadingSinceRef = useRef(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
 
   const pointerDownInReaderRef = useRef(false);
   const interactingWithPopupRef = useRef(false);
@@ -160,6 +162,7 @@ export function LookupLayer({
     lookupAbortRef.current?.abort();
     const controller = new AbortController();
     lookupAbortRef.current = controller;
+    loadingSinceRef.current = Date.now();
 
     setPopup((previous) =>
       previous && previous.id === id
@@ -513,6 +516,20 @@ export function LookupLayer({
     [],
   );
 
+  // Tick a visible counter while a lookup is loading so a slow free model
+  // never looks frozen.
+  const loadingActive = Boolean(popup && popup.phase === 'loading' && settings.openrouterKey);
+  const loadingId = popup?.id ?? 0;
+  useEffect(() => {
+    if (!loadingActive) return undefined;
+    const update = () => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - loadingSinceRef.current) / 1000)));
+    };
+    update();
+    const timer = window.setInterval(update, 500);
+    return () => window.clearInterval(timer);
+  }, [loadingActive, loadingId]);
+
   /* -------------------------------- placement ------------------------------ */
 
   const sheetMode = stageSize.width > 0 && stageSize.width < SHEET_BREAKPOINT;
@@ -710,7 +727,12 @@ export function LookupLayer({
         <div className="lookup-loading" role="status" aria-live="polite">
           <p className="lookup-loading-line">
             <span className="mini-spinner is-dark" aria-hidden="true" />
-            Looking up the word and its sentence…
+            <span>Looking up the word and its sentence…</span>
+            {elapsedSec >= 1 && (
+              <span className="lookup-timer" aria-hidden="true">
+                {elapsedSec}s
+              </span>
+            )}
           </p>
           <div className="lookup-skeleton" aria-hidden="true">
             <span style={{ width: '82%' }} />
@@ -718,7 +740,16 @@ export function LookupLayer({
             <span style={{ width: '90%' }} />
             <span style={{ width: '72%' }} />
           </div>
-          <p className="lookup-hint">Free models can take a few seconds to answer.</p>
+          <div className="lookup-loading-foot">
+            <p className="lookup-hint">
+              {elapsedSec >= 20
+                ? 'Free models are busy right now — still trying. You can cancel and try again.'
+                : 'Free models can take 10–30 seconds to answer.'}
+            </p>
+            <button type="button" className="text-link lookup-cancel" onClick={closePopup}>
+              Cancel
+            </button>
+          </div>
         </div>
       ) : popup.phase === 'error' && popup.error ? (
         <div className="lookup-error" role="alert">

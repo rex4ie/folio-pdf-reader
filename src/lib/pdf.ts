@@ -9,7 +9,7 @@ let pdfjsPromise: Promise<PdfJsModule> | null = null;
 export function loadPdfJs(): Promise<PdfJsModule> {
   if (!pdfjsPromise) {
     pdfjsPromise = import('pdfjs-dist').then((pdfjs) => {
-      pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+      pdfjs.GlobalWorkerOptions.workerSrc = new URL(workerUrl, document.baseURI).href;
       return pdfjs;
     });
   }
@@ -18,7 +18,11 @@ export function loadPdfJs(): Promise<PdfJsModule> {
 
 function assetUrl(folder: string): string {
   const base = import.meta.env.BASE_URL || '/';
-  return `${base.endsWith('/') ? base : `${base}/`}pdfjs/${folder}/`;
+  const relative = `${base.endsWith('/') ? base : `${base}/`}pdfjs/${folder}/`;
+  // PDF.js fetches these assets from inside its web worker. A relative URL
+  // would be resolved against the worker script (e.g. /assets/…), not the
+  // page, so always hand PDF.js an absolute URL.
+  return new URL(relative, document.baseURI).href;
 }
 
 export function createLoadingTask(pdfjs: PdfJsModule, bytes: ArrayBuffer): PDFDocumentLoadingTask {
