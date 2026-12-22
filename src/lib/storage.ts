@@ -2,6 +2,7 @@ import { isReadingFilter } from './filters';
 import type {
   AppSettings,
   LibraryDoc,
+  LookupModel,
   Prefs,
   ReadingPosition,
   TelegramLink,
@@ -19,6 +20,7 @@ export const DEFAULT_PREFS: Prefs = {
   customZoom: 1,
   lastActiveId: null,
   filter: 'normal',
+  ocrEnabled: true,
 };
 
 export const DEFAULT_TELEGRAM: TelegramLink = {
@@ -33,6 +35,7 @@ export const DEFAULT_TELEGRAM: TelegramLink = {
 export const DEFAULT_SETTINGS: AppSettings = {
   openrouterKey: '',
   telegram: DEFAULT_TELEGRAM,
+  lookupModel: 'fast',
 };
 
 function readJson<T>(key: string, fallback: T): T {
@@ -166,8 +169,9 @@ export function loadPrefs(): Prefs {
       : DEFAULT_PREFS.customZoom;
   const lastActiveId = typeof raw.lastActiveId === 'string' ? raw.lastActiveId : null;
   const filter = isReadingFilter(raw.filter) ? raw.filter : DEFAULT_PREFS.filter;
+  const ocrEnabled = typeof raw.ocrEnabled === 'boolean' ? raw.ocrEnabled : DEFAULT_PREFS.ocrEnabled;
 
-  return { zoomMode, customZoom, lastActiveId, filter };
+  return { zoomMode, customZoom, lastActiveId, filter, ocrEnabled };
 }
 
 export function updatePrefs(patch: Partial<Prefs>): Prefs {
@@ -198,9 +202,11 @@ function loadTelegramLink(raw: unknown): TelegramLink {
 
 export function loadSettings(): AppSettings {
   const raw = readJson<Partial<AppSettings>>(KEYS.settings, {});
+  const lookupModel: LookupModel = raw.lookupModel === 'free' ? 'free' : 'fast';
   return {
     openrouterKey: typeof raw.openrouterKey === 'string' ? raw.openrouterKey.trim() : '',
     telegram: loadTelegramLink(raw.telegram),
+    lookupModel,
   };
 }
 

@@ -2,6 +2,9 @@ export type ZoomMode = 'fit' | 'custom';
 
 export type ReadingFilter = 'normal' | 'reading' | 'inverted' | 'grayscale';
 
+/** Lookup model choice: fast paid DeepSeek Flash vs. the slow free router. */
+export type LookupModel = 'fast' | 'free';
+
 export interface LibraryDoc {
   /** SHA-256 fingerprint of the PDF bytes. Also the cache key. */
   id: string;
@@ -33,6 +36,8 @@ export interface Prefs {
   customZoom: number;
   lastActiveId: string | null;
   filter: ReadingFilter;
+  /** Run local OCR on scanned pages so they can be selected and looked up. */
+  ocrEnabled: boolean;
 }
 
 export interface PageSize {
@@ -70,6 +75,28 @@ export interface TelegramLink {
 export interface AppSettings {
   openrouterKey: string;
   telegram: TelegramLink;
+  lookupModel: LookupModel;
+}
+
+/** One recognized word, positioned in the page's 100%-scale PDF coordinates. */
+export interface OcrWord {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Cached local OCR result for a single page. */
+export interface CachedOcrPage {
+  id: string;
+  docId: string;
+  pageNumber: number;
+  width: number;
+  height: number;
+  text: string;
+  words: OcrWord[];
+  createdAt: number;
 }
 
 export type SettingsSection = 'openrouter' | 'telegram';

@@ -1,10 +1,19 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { PDFDocumentProxy, RenderTask, TextLayer } from 'pdfjs-dist';
+import {
+  MIN_EMBEDDED_CHARS,
+  isOcrAbortError,
+  requestPageOcr,
+  type OcrProgress,
+} from '../lib/ocr';
 import type { PdfJsModule } from '../lib/pdf';
+import type { CachedOcrPage } from '../lib/types';
 
 interface PdfPageProps {
   pdfjs: PdfJsModule;
   doc: PDFDocumentProxy;
+  /** SHA-256 id of the document — used to key cached OCR pages. */
+  docId: string;
   pageNumber: number;
   /** Rendered CSS width/height at the current zoom. */
   width: number;
@@ -12,20 +21,58 @@ interface PdfPageProps {
   /** CSS scale relative to the PDF's 100% size. */
   scale: number;
   scrollRoot: RefObject<HTMLDivElement | null>;
+  /** Run local OCR on pages that have no usable embedded text. */
+  ocrEnabled: boolean;
 }
 
 const NEARBY_MARGIN = '1100px 0px 1100px 0px';
 const MAX_CANVAS_EDGE = 8192;
+/**
+ * A page is OCR'd only once at least ~140 px of it sits inside the reader
+ * viewport, so a sliver of the previous page never delays the page the
+ * reader is actually looking at. (Pages further out keep their canvas warm
+ * through NEARBY_MARGIN, but wait for OCR until they come closer.)
+ */
+const OCR_VISIBLE_MARGIN = '-140px 0px -140px 0px';
 
-function PdfPageComponent({ pdfjs, doc, pageNumber, width, height, scale, scrollRoot }: PdfPageProps) {
+type OcrStatus = 'idle' | 'loading' | 'error';
+
+function countEmbeddedChars(container: HTMLDivElement | null): number {
+  const text = container?.textContent ?? '';
+  return text.replace(/[\s\u200b\u200c\u200d\ufeff]+/g, '').length;
+}
+
+function PdfPageComponent({
+  pdfjs,
+  doc,
+  docId,
+  pageNumber,
+  width,
+  height,
+  scale,
+  scrollRoot,
+  ocrEnabled,
+}: PdfPageProps) {
   const shellRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
 
   const [active, setActive] = useState(false);
+  const [ocrVisible, setOcrVisible] = useState(false);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  // Local OCR state for scanned pages.
+  const [embeddedChars, setEmbeddedChars] = useState<number | null>(null);
+  const [ocrData, setOcrData] = useState<CachedOcrPage | null>(null);
+  const [ocrStatus, setOcrStatus] = useState<OcrStatus>('idle');
+  const [ocrProgress, setOcrProgress] = useState<OcrProgress>({
+    label: 'preparing',
+    percent: 0,
+  });
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [ocrAttempt, setOcrAttempt] = useState(0);
 
   // Only keep pages near the viewport rendered; far-away pages are plain paper.
   useEffect(() => {
@@ -41,14 +88,29 @@ function PdfPageComponent({ pdfjs, doc, pageNumber, width, height, scale, scroll
       { root, rootMargin: NEARBY_MARGIN, threshold: 0 },
     );
 
+    // A stricter observer decides when a scanned page is close enough to spend
+    // worker time on it, so off-screen pages don't get queued ahead of it.
+    const ocrObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (entry) setOcrVisible(entry.isIntersecting);
+      },
+      { root, rootMargin: OCR_VISIBLE_MARGIN, threshold: 0 },
+    );
+
     observer.observe(shell);
-    return () => observer.disconnect();
+    ocrObserver.observe(shell);
+    return () => {
+      observer.disconnect();
+      ocrObserver.disconnect();
+    };
   }, [scrollRoot]);
 
   useEffect(() => {
     if (!active) {
       setReady(false);
       setFailed(false);
+      setEmbeddedChars(null);
       return;
     }
 
@@ -60,6 +122,7 @@ function PdfPageComponent({ pdfjs, doc, pageNumber, width, height, scale, scroll
 
     setReady(false);
     setFailed(false);
+    setEmbeddedChars(null);
 
     (async () => {
       const page = await doc.getPage(pageNumber);
@@ -110,6 +173,9 @@ function PdfPageComponent({ pdfjs, doc, pageNumber, width, height, scale, scroll
           }
         }
       }
+
+      // Let the OCR effect know how much real text this page contains.
+      if (!cancelled) setEmbeddedChars(countEmbeddedChars(textDiv));
     })().catch((error: unknown) => {
       if (cancelled) return;
       const name = (error as { name?: string } | null)?.name;
@@ -130,6 +196,71 @@ function PdfPageComponent({ pdfjs, doc, pageNumber, width, height, scale, scroll
     };
   }, [active, attempt, doc, pageNumber, pdfjs, scale]);
 
+  // Local OCR runs only for visible scanned pages, one at a time in a shared
+  // Tesseract worker, and the result is cached by document + page.
+  useEffect(() => {
+    if (
+      !active ||
+      !ocrVisible ||
+      !ready ||
+      !ocrEnabled ||
+      embeddedChars === null ||
+      embeddedChars >= MIN_EMBEDDED_CHARS
+    ) {
+      setOcrStatus('idle');
+      setOcrError(null);
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    setOcrStatus('idle');
+    setOcrError(null);
+
+    (async () => {
+      try {
+        const result = await requestPageOcr({
+          doc,
+          docId,
+          pageNumber,
+          signal: controller.signal,
+          onCacheMiss: () => {
+            if (cancelled) return;
+            setOcrStatus('loading');
+            setOcrProgress({ label: 'preparing', percent: 0 });
+          },
+          onProgress: (progress) => {
+            if (!cancelled) setOcrProgress(progress);
+          },
+        });
+        if (cancelled) return;
+        setOcrData(result);
+        setOcrStatus('idle');
+      } catch (error) {
+        if (cancelled || isOcrAbortError(error)) return;
+        console.warn('[folio] OCR failed on page', pageNumber, error);
+        setOcrStatus('error');
+        setOcrError(error instanceof Error ? error.message : null);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [active, ocrVisible, ready, ocrEnabled, embeddedChars, doc, docId, pageNumber, ocrAttempt]);
+
+  const showOcrLayer = ocrEnabled && Boolean(ocrData && ocrData.words.length > 0);
+  const percent = Math.round(ocrProgress.percent * 100);
+  const ocrLabel =
+    ocrProgress.label === 'recognizing'
+      ? percent > 0
+        ? `OCR ${percent}%`
+        : 'OCR…'
+      : percent > 0
+        ? `OCR setup ${percent}%`
+        : 'OCR…';
+
   return (
     <div
       ref={shellRef}
@@ -144,6 +275,28 @@ function PdfPageComponent({ pdfjs, doc, pageNumber, width, height, scale, scroll
           className="textLayer"
           style={{ '--total-scale-factor': scale } as CSSProperties}
         />
+
+        {showOcrLayer && ocrData && (
+          <div className="ocrLayer" lang="en" dir="ltr">
+            {ocrData.words.map((word, index) => (
+              <span
+                key={`${index}-${word.x}-${word.y}`}
+                className="ocrWord"
+                style={
+                  {
+                    left: `${word.x * scale}px`,
+                    top: `${word.y * scale}px`,
+                    width: `${Math.max(1, word.w * scale)}px`,
+                    height: `${Math.max(1, word.h * scale)}px`,
+                    fontSize: `${Math.max(6, word.h * scale * 0.86)}px`,
+                  } as CSSProperties
+                }
+              >
+                {word.text}{' '}
+              </span>
+            ))}
+          </div>
+        )}
 
         {!ready && !failed && (
           <div className="page-skeleton" aria-hidden="true">
@@ -161,6 +314,31 @@ function PdfPageComponent({ pdfjs, doc, pageNumber, width, height, scale, scroll
             <p>This page couldn’t be drawn.</p>
             <button type="button" onClick={() => setAttempt((value) => value + 1)}>
               Try again
+            </button>
+          </div>
+        )}
+
+        {ocrStatus === 'loading' && (
+          <div
+            className="page-ocr-chip"
+            role="status"
+            aria-live="polite"
+            title="Running local OCR on this scanned page — the image never leaves this device."
+          >
+            <span className="mini-spinner is-dark" aria-hidden="true" />
+            <span>{ocrLabel}</span>
+          </div>
+        )}
+
+        {ocrStatus === 'error' && (
+          <div
+            className="page-ocr-chip is-error"
+            role="alert"
+            title={ocrError ?? 'Local OCR failed on this page.'}
+          >
+            <span>OCR failed</span>
+            <button type="button" onClick={() => setOcrAttempt((value) => value + 1)}>
+              Retry
             </button>
           </div>
         )}

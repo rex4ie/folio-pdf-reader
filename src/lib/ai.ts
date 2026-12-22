@@ -1,5 +1,5 @@
 import { cacheLookup, getCachedLookup } from './db';
-import type { LookupResult } from './types';
+import type { LookupModel, LookupResult } from './types';
 
 /**
  * OpenRouter integration for Persian word & sentence lookups.
@@ -9,7 +9,20 @@ import type { LookupResult } from './types';
  */
 
 const API_BASE = 'https://openrouter.ai/api/v1';
-export const LOOKUP_MODEL = 'openrouter/free';
+
+/**
+ * "fast" uses DeepSeek V4.1 Flash through the user's own OpenRouter key
+ * (typically 1–3 seconds); "free" uses OpenRouter's free model router, which
+ * is rate-limited and can take 10–30 seconds.
+ */
+export const LOOKUP_MODEL_IDS: Record<LookupModel, string> = {
+  fast: 'deepseek/deepseek-v4.1-flash',
+  free: 'openrouter/free',
+};
+
+export function lookupModelId(model: LookupModel | undefined): string {
+  return LOOKUP_MODEL_IDS[model ?? 'fast'] ?? LOOKUP_MODEL_IDS.fast;
+}
 
 const KEY_CHECK_TIMEOUT_MS = 15000;
 const LOOKUP_TIMEOUT_MS = 45000;
@@ -50,6 +63,7 @@ export interface LookupInput {
   word: string;
   sentence: string;
   apiKey: string;
+  model?: LookupModel;
   signal?: AbortSignal;
 }
 
@@ -437,6 +451,7 @@ export async function lookupPersianMeaning({
   word,
   sentence,
   apiKey,
+  model = 'fast',
   signal,
 }: LookupInput): Promise<LookupResult> {
   const key = cleanOpenRouterKey(apiKey);
@@ -466,7 +481,7 @@ export async function lookupPersianMeaning({
   }
 
   const body = JSON.stringify({
-    model: LOOKUP_MODEL,
+    model: lookupModelId(model),
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: buildUserPrompt(word, sentence) },
@@ -515,7 +530,7 @@ export async function lookupPersianMeaning({
         retryable = true;
         throw new OpenRouterError(
           'bad-response',
-          'The free model returned an empty answer. Please try again.',
+          'The model returned an empty answer. Please try again.',
         );
       }
 
@@ -524,7 +539,7 @@ export async function lookupPersianMeaning({
         retryable = true;
         throw new OpenRouterError(
           'bad-response',
-          'The free model’s answer couldn’t be read. Please try again.',
+          'The model’s answer couldn’t be read. Please try again.',
         );
       }
 

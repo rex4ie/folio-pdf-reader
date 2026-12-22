@@ -23,6 +23,7 @@ import { Sidebar } from './components/Sidebar';
 import {
   cacheDocument,
   deleteCachedDocument,
+  deleteOcrForDocument,
   getCachedDocument,
   listCachedIds,
 } from './lib/db';
@@ -190,6 +191,10 @@ export default function App() {
 
   const handleOpenRouterKeyChange = useCallback((key: string) => {
     setSettings((previous) => ({ ...previous, openrouterKey: key }));
+  }, []);
+
+  const handleLookupModelChange = useCallback((lookupModel: AppSettings['lookupModel']) => {
+    setSettings((previous) => ({ ...previous, lookupModel }));
   }, []);
 
   const handleTelegramChange = useCallback((link: TelegramLink) => {
@@ -398,6 +403,7 @@ export default function App() {
         return next;
       });
       void deleteCachedDocument(id).catch(() => undefined);
+      void deleteOcrForDocument(id).catch(() => undefined);
     },
     [addToast, library],
   );
@@ -423,6 +429,7 @@ export default function App() {
     } catch (error) {
       console.warn('[folio] Could not delete the cached binary', error);
     }
+    void deleteOcrForDocument(doc.id).catch(() => undefined);
 
     setLibrary((previous) => previous.filter((item) => item.id !== doc.id));
     removePosition(doc.id);
@@ -668,6 +675,7 @@ export default function App() {
           settings={settings}
           initialSection={settingsSection}
           onOpenRouterKeyChange={handleOpenRouterKeyChange}
+          onLookupModelChange={handleLookupModelChange}
           onTelegramChange={handleTelegramChange}
           onClose={handleCloseSettings}
         />

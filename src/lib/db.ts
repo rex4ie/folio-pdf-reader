@@ -1,8 +1,13 @@
 /**
- * IndexedDB is used as the binary cache for opened PDFs and as the local cache
- * for word lookups. localStorage only holds small JSON records (library
- * metadata, reading positions, preferences and settings).
+ * IndexedDB is used as the binary cache for opened PDFs, the local cache for
+ * word lookups, and the cache for local OCR results. localStorage only holds
+ * small JSON records (library metadata, reading positions, preferences and
+ * settings).
  */
+
+import type { CachedOcrPage } from './types';
+
+export type { CachedOcrPage } from './types';
 
 export interface CachedDocument {
   id: string;
@@ -23,10 +28,12 @@ export interface CachedLookup {
 }
 
 const DB_NAME = 'folio-cache';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const DOCUMENTS = 'documents';
 const LOOKUPS = 'lookups';
+const OCR = 'ocr';
 const MAX_LOOKUPS = 500;
+const MAX_OCR_PAGES = 600;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -46,6 +53,10 @@ function openDb(): Promise<IDBDatabase> {
         }
         if (!db.objectStoreNames.contains(LOOKUPS)) {
           db.createObjectStore(LOOKUPS, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(OCR)) {
+          const ocrStore = db.createObjectStore(OCR, { keyPath: 'id' });
+          ocrStore.createIndex('docId', 'docId', { unique: false });
         }
       };
 
@@ -152,6 +163,83 @@ export async function cacheLookup(record: CachedLookup): Promise<void> {
           for (const row of rows.slice(0, rows.length - MAX_LOOKUPS)) {
             store.delete(row.id);
           }
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Local OCR page cache                                                 */
+/* ------------------------------------------------------------------ */
+
+export async function getCachedOcr(id: string): Promise<CachedOcrPage | undefined> {
+  const db = await openDb();
+  return new Promise<CachedOcrPage | undefined>((resolve, reject) => {
+    const tx = db.transaction(OCR, 'readonly');
+    const request = tx.objectStore(OCR).get(id);
+    request.onsuccess = () => resolve(request.result as CachedOcrPage | undefined);
+    request.onerror = () => reject(request.error ?? new Error('Could not read OCR from the local cache.'));
+  });
+}
+
+export async function cacheOcrPage(record: CachedOcrPage): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(OCR, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Could not save OCR to the local cache.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Saving OCR was aborted — local storage may be full.'));
+    tx.objectStore(OCR).put(record);
+  });
+
+  // Best-effort: keep the OCR cache bounded without delaying the page.
+  void new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(OCR, 'readwrite');
+      const store = tx.objectStore(OCR);
+      const request = store.getAll();
+      request.onsuccess = () => {
+        const rows = request.result as CachedOcrPage[];
+        if (rows.length > MAX_OCR_PAGES) {
+          rows.sort((a, b) => a.createdAt - b.createdAt);
+          for (const row of rows.slice(0, rows.length - MAX_OCR_PAGES)) {
+            store.delete(row.id);
+          }
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  }).catch(() => undefined);
+}
+
+/** Removes every cached OCR page that belongs to a document. */
+export async function deleteOcrForDocument(docId: string): Promise<void> {
+  let db: IDBDatabase;
+  try {
+    db = await openDb();
+  } catch {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(OCR, 'readwrite');
+      const index = tx.objectStore(OCR).index('docId');
+      const request = index.openCursor(IDBKeyRange.only(docId));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (cursor) {
+          cursor.delete();
+          cursor.continue();
         }
       };
       tx.oncomplete = () => resolve();

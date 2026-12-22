@@ -14,7 +14,7 @@ import {
   pollForStart,
   telegramErrorMessage,
 } from '../lib/telegram';
-import type { AppSettings, SettingsSection, TelegramLink } from '../lib/types';
+import type { AppSettings, LookupModel, SettingsSection, TelegramLink } from '../lib/types';
 import {
   AlertIcon,
   CheckIcon,
@@ -32,6 +32,7 @@ interface SettingsModalProps {
   settings: AppSettings;
   initialSection: SettingsSection;
   onOpenRouterKeyChange: (key: string) => void;
+  onLookupModelChange: (model: LookupModel) => void;
   onTelegramChange: (link: TelegramLink) => void;
   onClose: () => void;
 }
@@ -56,7 +57,7 @@ function describeKeyInfo(info: OpenRouterKeyInfo): string {
   if (info.limitRemaining !== null) parts.push(`${formatUsd(info.limitRemaining)} credit left`);
   else if (info.limit !== null) parts.push(`Credit limit ${formatUsd(info.limit)}`);
   if (info.usage !== null && info.usage > 0) parts.push(`${formatUsd(info.usage)} used`);
-  if (parts.length === 0) parts.push('The openrouter/free router is ready to use.');
+  if (parts.length === 0) parts.push('The key is ready for lookups.');
   return parts.join(' · ');
 }
 
@@ -64,6 +65,7 @@ export function SettingsModal({
   settings,
   initialSection,
   onOpenRouterKeyChange,
+  onLookupModelChange,
   onTelegramChange,
   onClose,
 }: SettingsModalProps) {
@@ -439,6 +441,48 @@ export function SettingsModal({
               )}
             </form>
 
+            <div className="settings-model">
+              <div className="settings-model-head">
+                <span className="settings-label">Lookup model</span>
+                <p className="settings-model-note">
+                  Fast uses DeepSeek V4.1 Flash through your OpenRouter credit and usually answers
+                  in a few seconds. Free uses OpenRouter’s free router and can take 10–30 seconds.
+                </p>
+              </div>
+              <div className="model-options" role="radiogroup" aria-label="Lookup model">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={settings.lookupModel === 'fast'}
+                  className={`model-option${settings.lookupModel === 'fast' ? ' is-selected' : ''}`}
+                  onClick={() => onLookupModelChange('fast')}
+                >
+                  <span className="model-option-title">
+                    <strong>Fast</strong>
+                    <span className="model-option-badge">DeepSeek V4.1 Flash</span>
+                  </span>
+                  <span className="model-option-detail">
+                    Usually 1–3 seconds · billed to your OpenRouter credit
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={settings.lookupModel === 'free'}
+                  className={`model-option${settings.lookupModel === 'free' ? ' is-selected' : ''}`}
+                  onClick={() => onLookupModelChange('free')}
+                >
+                  <span className="model-option-title">
+                    <strong>Free</strong>
+                    <span className="model-option-badge">openrouter/free</span>
+                  </span>
+                  <span className="model-option-detail">
+                    No model charge · slower, can take 10–30 seconds
+                  </span>
+                </button>
+              </div>
+            </div>
+
             <div className="settings-section-foot">
               <p className="settings-note">
                 <LockIcon size={14} />
@@ -451,8 +495,8 @@ export function SettingsModal({
                   >
                     openrouter.ai/keys <ExternalIcon size={11} />
                   </a>
-                  . Lookups use the free <code>openrouter/free</code> model router and go straight
-                  from this browser to OpenRouter.
+                  . Lookups go straight from this browser to OpenRouter using the model selected
+                  above.
                 </span>
               </p>
               {hasSavedKey && (

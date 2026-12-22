@@ -1836,6 +1836,47 @@ kbd {
   color: var(--accent-deep);
 }
 
+.ocr-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: #4a564e;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.ocr-toggle:hover {
+  background: rgba(23, 33, 28, 0.055);
+  color: var(--ink);
+}
+
+.ocr-toggle.is-active {
+  background: #fffaf3;
+  border-color: rgba(23, 33, 28, 0.11);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(23, 33, 28, 0.06);
+}
+
+.ocr-toggle.is-active > svg {
+  color: var(--accent-deep);
+}
+
+.ocr-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .filter-button[aria-expanded='true'] .filter-caret {
   transform: rotate(180deg);
 }
@@ -2224,6 +2265,56 @@ kbd {
   font-weight: 600;
 }
 
+.page-ocr-chip {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 20px);
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(18, 26, 22, 0.82);
+  color: #fbf6ed;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px -10px rgba(0, 0, 0, 0.5);
+  user-select: none;
+  pointer-events: none;
+}
+
+.page-ocr-chip .mini-spinner,
+.page-ocr-chip .mini-spinner.is-dark {
+  width: 13px;
+  height: 13px;
+  border-color: rgba(255, 255, 255, 0.28);
+  border-top-color: #fff;
+}
+
+.page-ocr-chip.is-error {
+  background: #8f3a20;
+  pointer-events: auto;
+}
+
+.page-ocr-chip button {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.18);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  transition: background 0.15s ease;
+}
+
+.page-ocr-chip button:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
 .page-label {
   position: absolute;
   top: calc(100% + 10px);
@@ -2316,6 +2407,42 @@ kbd {
 
 .textLayer.selecting .endOfContent {
   top: 0;
+}
+
+/* Local OCR text layer: invisible word boxes over scanned page images */
+
+.ocrLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ocrWord {
+  position: absolute;
+  display: block;
+  margin: 0;
+  padding: 0;
+  color: transparent;
+  white-space: pre;
+  line-height: 1;
+  letter-spacing: normal;
+  overflow: visible;
+  cursor: text;
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+}
+
+.ocrWord::selection {
+  background: rgba(226, 95, 50, 0.28);
+  color: transparent;
 }
 
 /* -------------------------- loading / error / password ------------------- */
@@ -3064,6 +3191,91 @@ kbd {
   font-size: 12px;
   line-height: 1.5;
   color: #7b837b;
+}
+
+/* Lookup model picker inside the OpenRouter settings card */
+
+.settings-model {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed rgba(23, 33, 28, 0.12);
+}
+
+.settings-model-head .settings-label {
+  margin-bottom: 4px;
+}
+
+.settings-model-note {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #7b837b;
+}
+
+.model-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.model-option {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 11px;
+  border: 1px solid rgba(23, 33, 28, 0.12);
+  border-radius: 12px;
+  background: #fbf8f2;
+  text-align: left;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.model-option:hover {
+  border-color: rgba(23, 33, 28, 0.24);
+  background: #fffdf9;
+}
+
+.model-option.is-selected {
+  border-color: rgba(226, 95, 50, 0.55);
+  background: #fff7f0;
+  box-shadow: 0 0 0 3px rgba(226, 95, 50, 0.1);
+}
+
+.model-option-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+}
+
+.model-option-title strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.model-option-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(23, 33, 28, 0.07);
+  color: #56635a;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.model-option.is-selected .model-option-badge {
+  background: rgba(226, 95, 50, 0.14);
+  color: var(--accent-deep);
+}
+
+.model-option-detail {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #727b73;
 }
 
 .settings-section-foot {
@@ -3857,13 +4069,15 @@ kbd {
   .fit-label,
   .toolbar-open-label,
   .filter-label,
-  .filter-caret {
+  .filter-caret,
+  .ocr-toggle-label {
     display: none;
   }
 
   .fit-button,
   .toolbar-open,
-  .filter-button {
+  .filter-button,
+  .ocr-toggle {
     width: 36px;
     padding: 0;
   }
@@ -4015,6 +4229,10 @@ kbd {
 
   .settings-save {
     padding: 0 13px;
+  }
+
+  .model-options {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .settings-section-foot {
@@ -4173,7 +4391,8 @@ kbd {
 
   .fit-button,
   .toolbar-open,
-  .filter-button {
+  .filter-button,
+  .ocr-toggle {
     width: 34px;
   }
 

@@ -11,6 +11,7 @@ import {
   lookupPersianMeaning,
   needsSettingsFix,
 } from '../lib/ai';
+import { MIN_EMBEDDED_CHARS, loadCachedOcrPage } from '../lib/ocr';
 import {
   formatLookupMessage,
   isTelegramError,
@@ -32,6 +33,8 @@ import {
 
 interface LookupLayerProps {
   doc: PDFDocumentProxy;
+  /** SHA-256 id of the document — used to read cached OCR text for sentences. */
+  docId: string;
   stageRef: RefObject<HTMLDivElement | null>;
   scrollerRef: RefObject<HTMLDivElement | null>;
   settings: AppSettings;
@@ -82,6 +85,7 @@ function elementOf(node: Node): Element | null {
 
 export function LookupLayer({
   doc,
+  docId,
   stageRef,
   scrollerRef,
   settings,
@@ -107,7 +111,7 @@ export function LookupLayer({
   const openSeqRef = useRef(0);
   const lookupAbortRef = useRef<AbortController | null>(null);
   const sendAbortRef = useRef<AbortController | null>(null);
-  const pageTextRef = useRef(new Map<number, Promise<string>>());
+  const pageTextRef = useRef(new Map<string, Promise<string>>());
   const loadingSinceRef = useRef(0);
   const [elapsedSec, setElapsedSec] = useState(0);
 
@@ -123,23 +127,39 @@ export function LookupLayer({
 
   const loadPageText = (pageNumber: number): Promise<string> => {
     const cache = pageTextRef.current;
-    const existing = cache.get(pageNumber);
+    const cacheKey = `${docId}:${pageNumber}`;
+    const existing = cache.get(cacheKey);
     if (existing) return existing;
 
     const promise = (async () => {
+      let embedded = '';
       try {
         const page = await doc.getPage(pageNumber);
         const content = await page.getTextContent();
-        return content.items
+        embedded = content.items
           .map((item) => ('str' in item && typeof item.str === 'string' ? item.str : ''))
           .join(' ');
       } catch (error) {
         console.warn('[folio] Could not read page text for sentence context', error);
-        return '';
       }
+
+      const embeddedChars = embedded.replace(/\s+/g, '').length;
+      // Scanned pages have no embedded text (or only a stray page number);
+      // use the local OCR text that powers the selectable overlay instead.
+      if (embeddedChars >= MIN_EMBEDDED_CHARS) return embedded;
+
+      try {
+        const ocr = await loadCachedOcrPage(docId, pageNumber);
+        if (ocr?.text && ocr.text.replace(/\s+/g, '').length > embeddedChars) {
+          return ocr.text;
+        }
+      } catch (error) {
+        console.warn('[folio] Could not read OCR text for sentence context', error);
+      }
+      return embedded;
     })();
 
-    cache.set(pageNumber, promise);
+    cache.set(cacheKey, promise);
     return promise;
   };
 
@@ -184,6 +204,7 @@ export function LookupLayer({
         word,
         sentence,
         apiKey: key,
+        model: settingsRef.current.lookupModel,
         signal: controller.signal,
       });
       if (controller.signal.aborted || lookupAbortRef.current !== controller) return;
@@ -225,9 +246,9 @@ export function LookupLayer({
     const range = selection.getRangeAt(0);
     const startEl = elementOf(range.startContainer);
     const endEl = elementOf(range.endContainer);
-    const startLayer = startEl?.closest('.textLayer');
-    const endLayer = endEl?.closest('.textLayer');
-    // Only selections inside the PDF text layer are looked up.
+    const startLayer = startEl?.closest('.textLayer, .ocrLayer');
+    const endLayer = endEl?.closest('.textLayer, .ocrLayer');
+    // Only selections inside a PDF text layer (or local OCR layer) are looked up.
     if (!startLayer || !endLayer) return;
 
     const shell = startLayer.closest('.page-shell') as HTMLElement | null;
@@ -320,7 +341,7 @@ export function LookupLayer({
         target &&
           scroller &&
           scroller.contains(target) &&
-          target.closest('.textLayer'),
+          target.closest('.textLayer, .ocrLayer'),
       );
       pointerDownInReaderRef.current = inReader;
 
@@ -450,17 +471,24 @@ export function LookupLayer({
 
   // If the key is added, removed or replaced while the popup is open, react
   // immediately: "no key" panels start working as soon as a key is saved, and
-  // key errors retry automatically with the new key.
+  // key errors retry automatically with the new key. Changing the lookup model
+  // reruns the open lookup with the newly chosen model.
   const prevKeyRef = useRef(settings.openrouterKey);
+  const prevModelRef = useRef(settings.lookupModel);
   useEffect(() => {
-    const previous = prevKeyRef.current;
-    if (previous === settings.openrouterKey) return;
+    const previousKey = prevKeyRef.current;
+    const previousModel = prevModelRef.current;
     prevKeyRef.current = settings.openrouterKey;
+    prevModelRef.current = settings.lookupModel;
+    const keyChanged = previousKey !== settings.openrouterKey;
+    const modelChanged = previousModel !== settings.lookupModel;
+    if (!keyChanged && !modelChanged) return;
 
     const current = popupRef.current;
     if (!current) return;
 
     if (!settings.openrouterKey) {
+      if (!keyChanged) return;
       lookupAbortRef.current?.abort();
       lookupAbortRef.current = null;
       setPopup((previousPopup) =>
@@ -480,11 +508,11 @@ export function LookupLayer({
       return;
     }
 
-    if (current.triedKey !== settings.openrouterKey) {
+    if (keyChanged ? current.triedKey !== settings.openrouterKey : modelChanged) {
       void startLookup(current.id, current.word, current.sentence, settings.openrouterKey);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.openrouterKey]);
+  }, [settings.openrouterKey, settings.lookupModel]);
 
   // When the Telegram link is disconnected or changed, clear a stale send
   // error so the panel reflects the new connection state.
@@ -743,8 +771,12 @@ export function LookupLayer({
           <div className="lookup-loading-foot">
             <p className="lookup-hint">
               {elapsedSec >= 20
-                ? 'Free models are busy right now — still trying. You can cancel and try again.'
-                : 'Free models can take 10–30 seconds to answer.'}
+                ? settings.lookupModel === 'fast'
+                  ? 'The fast model is still thinking — you can cancel and try again.'
+                  : 'Free models are busy right now — still trying. You can cancel and try again.'
+                : settings.lookupModel === 'fast'
+                  ? 'Using DeepSeek V4.1 Flash with your OpenRouter key — usually a few seconds.'
+                  : 'Free models can take 10–30 seconds to answer.'}
             </p>
             <button type="button" className="text-link lookup-cancel" onClick={closePopup}>
               Cancel

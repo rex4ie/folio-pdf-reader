@@ -36,6 +36,7 @@ import {
   PaletteIcon,
   PanelLeftIcon,
   PlusIcon,
+  ScanTextIcon,
 } from './Icons';
 import { LookupLayer } from './LookupLayer';
 import { PdfPage } from './PdfPage';
@@ -319,6 +320,7 @@ export function Reader({
   const [viewportWidth, setViewportWidth] = useState(0);
   const [filter, setFilter] = useState<ReadingFilter>(initialPrefs.filter);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [ocrEnabled, setOcrEnabled] = useState(initialPrefs.ocrEnabled);
 
   const maxPageWidth = useMemo(() => {
     if (!loaded) return 0;
@@ -526,6 +528,12 @@ export function Reader({
     setFilter(next);
     setFilterMenuOpen(false);
     updatePrefs({ filter: next });
+  };
+
+  const toggleOcr = () => {
+    const next = !ocrEnabled;
+    setOcrEnabled(next);
+    updatePrefs({ ocrEnabled: next });
   };
 
   // Close the settings modal state (e.g. after opening it from elsewhere) and
@@ -751,6 +759,22 @@ export function Reader({
 
           <button
             type="button"
+            className={`ocr-toggle${ocrEnabled ? ' is-active' : ''}`}
+            onClick={toggleOcr}
+            aria-pressed={ocrEnabled}
+            aria-label="Local OCR for scanned pages"
+            title={
+              ocrEnabled
+                ? 'Local OCR is on — scanned pages become selectable and can be looked up'
+                : 'Turn on local OCR so scanned pages become selectable and can be looked up'
+            }
+          >
+            <ScanTextIcon size={17} />
+            <span className="ocr-toggle-label">{ocrEnabled ? 'OCR on' : 'OCR off'}</span>
+          </button>
+
+          <button
+            type="button"
             className="toolbar-open"
             onClick={onOpenFile}
             disabled={openBusy}
@@ -792,11 +816,13 @@ export function Reader({
                   key={page.index}
                   pdfjs={loaded.pdfjs}
                   doc={loaded.doc}
+                  docId={docId}
                   pageNumber={page.index + 1}
                   width={page.width}
                   height={page.height}
                   scale={effectiveZoom}
                   scrollRoot={scrollerRef}
+                  ocrEnabled={ocrEnabled}
                 />
               ))}
             </div>
@@ -806,6 +832,7 @@ export function Reader({
         {loaded && phase === 'ready' && (
           <LookupLayer
             doc={loaded.doc}
+            docId={docId}
             stageRef={stageRef}
             scrollerRef={scrollerRef}
             settings={settings}

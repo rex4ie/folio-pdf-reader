@@ -174,6 +174,15 @@ export function SparkleIcon(props: IconProps) {
   );
 }
 
+export function ScanTextIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4.4 8.6V6.2a1.8 1.8 0 0 1 1.8-1.8h2.4M15.4 4.4h2.4a1.8 1.8 0 0 1 1.8 1.8v2.4M19.6 15.4v2.4a1.8 1.8 0 0 1-1.8 1.8h-2.4M8.6 19.6H6.2a1.8 1.8 0 0 1-1.8-1.8v-2.4" />
+      <path d="M8 9.2h8M8 12h5.6M8 14.8h8" />
+    </Icon>
+  );
+}
+
 export function RefreshIcon(props: IconProps) {
   return (
     <Icon {...props}>
